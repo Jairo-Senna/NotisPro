@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Notis PRO - Liberação de Rotas</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .modal-backdrop { background-color: rgba(0,0,0,0.5); }
+        .toast {
+            animation: slide-in 0.3s ease-out forwards, slide-out 0.3s ease-in 3s forwards;
+        }
+        @keyframes slide-in {
+            from { transform: translateY(-100%); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        @keyframes slide-out {
+            from { transform: translateY(0); opacity: 1; }
+            to { transform: translateY(-100%); opacity: 0; }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200">
+    <!-- Container para notificações (toast) -->
+    <div id="toast-container" class="fixed top-5 right-5 z-[100]"></div>
+
+    <div class="container mx-auto max-w-3xl px-4 py-8">
+        
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-indigo-600 dark:text-indigo-400">Notis PRO</h1>
+            <p class="mt-2 text-xl text-gray-700 dark:text-gray-300">Liberação de Rotas</p>
+            <p class="mt-4 text-gray-600 dark:text-gray-400">Adicione seu nome e clique no seu card para definir seu status.</p>
+        </header>
+
+        <div id="form-container" class="bg-white dark:bg-gray-800 rounded-lg shadow-md p-6 mb-8">
+            <form id="add-route-form" class="space-y-4">
+                <fieldset id="form-fieldset">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="nome-input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Nome</label>
+                            <input type="text" id="nome-input" placeholder="Seu primeiro nome" required class="w-full px-4 py-3 bg-gray-100 dark:bg-gray-700 border-2 border-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
+                        <div>
+                            <label for="sobrenome-input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Sobrenome</label>
+                            <input type="text" id="sobrenome-input" placeholder="Seu sobrenome" required class="w-full px-4 py-3 bg-gray-100 dark:bg-gray-700 border-2 border-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
+                    </div>
+                    <div>
+                        <label for="rota-input" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Rota Inicial</label>
+                        <input type="text" id="rota-input" placeholder="Ex: Centro, Jatiúca..." required class="w-full px-4 py-3 bg-gray-100 dark:bg-gray-700 border-2 border-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                    <button type="submit" class="w-full px-6 py-3 bg-indigo-600 text-white font-semibold rounded-lg shadow-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-75 transition transform hover:scale-105">Adicionar Entregador</button>
+                </fieldset>
+            </form>
+        </div>
+
+        <main>
+            <div id="list-container" class="space-y-4">
+                <div id="loading-state" class="text-center py-10"><p class="text-gray-500 dark:text-gray-400">Conectando ao servidor...</p></div>
+            </div>
+        </main>
+
+        <!-- Botões de Ação -->
+        <div id="action-buttons-container" class="mt-8 text-center space-x-4"></div>
+    </div>
+
+    <!-- Modal Dinâmico -->
+    <div id="dynamic-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop hidden">
+        <div class="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-lg p-6 transform transition-all" id="modal-content">
+            <h3 class="text-xl font-bold mb-4 text-center" id="modal-title"></h3>
+            <div id="modal-body" class="space-y-4 max-h-[60vh] overflow-y-auto"></div>
+            <button id="close-modal-btn" class="absolute top-2 right-2 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            </button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, deleteDoc, doc, updateDoc, serverTimestamp, query, orderBy, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+          apiKey: "AIzaSyDiytBmWcrMu_Ps1BI4980Atwqfeg3fC0o",
+          authDomain: "lista-entregadores.firebaseapp.com",
+          projectId: "lista-entregadores",
+          storageBucket: "lista-entregadores.firebasestorage.app",
+          messagingSenderId: "753014843181",
+          appId: "1:753014843181:web:85c297f6960f9264c955a4",
+          measurementId: "G-KGWES6P3N9"
+        };
+        
+        // --- ELEMENTOS DO DOM ---
+        const addRouteForm = document.getElementById('add-route-form');
+        const formContainer = document.getElementById('form-container');
+        const listContainer = document.getElementById('list-container');
+        const loadingState = document.getElementById('loading-state');
+        const dynamicModal = document.getElementById('dynamic-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const modalBody = document.getElementById('modal-body');
+        const closeModalBtn = document.getElementById('close-modal-btn');
+        const nomeInput = document.getElementById('nome-input');
+        const sobrenomeInput = document.getElementById('sobrenome-input');
+        const rotaInput = document.getElementById('rota-input');
+        const toastContainer = document.getElementById('toast-container');
+        const actionButtonsContainer = document.getElementById('action-buttons-container');
+
+        let currentDrivers = []; // Armazena a lista atual de entregadores
+
+        function showToast(message, isError = false) {
+            const toast = document.createElement('div');
+            const bgColor = isError ? 'bg-red-500' : 'bg-green-500';
+            toast.className = `toast text-white px-4 py-2 rounded-md shadow-lg ${bgColor}`;
+            toast.textContent = message;
+            toastContainer.appendChild(toast);
+            setTimeout(() => { toast.remove(); }, 3300);
+        }
+        
+        if (!firebaseConfig.apiKey || firebaseConfig.apiKey.includes("SUA_API_KEY")) {
+            formContainer.style.display = 'none';
+            loadingState.innerHTML = `<div class="text-center py-10 px-4 bg-red-100 text-red-700 rounded-lg shadow-md"><h3 class="font-bold text-lg">Ação Necessária: Configuração Incompleta</h3><p class="mt-2">As chaves de configuração do Firebase parecem estar ausentes ou incorretas.</p></div>`;
+            throw new Error("Configuração do Firebase inválida. A execução foi interrompida.");
+        }
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            const auth = getAuth(app);
+            const db = getFirestore(app);
+            await signInAnonymously(auth);
+
+            const listCollectionRef = collection(db, "delivery-routes");
+
+            const q = query(listCollectionRef, orderBy('nome', 'asc'));
+            onSnapshot(q, (snapshot) => {
+                currentDrivers = snapshot.docs; // Atualiza a lista global
+                listContainer.innerHTML = '';
+                if (snapshot.empty) {
+                    listContainer.innerHTML = `<div class="text-center py-10 px-4 bg-white dark:bg-gray-800 rounded-lg shadow-md"><h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">Nenhum entregador cadastrado</h3></div>`;
+                } else {
+                    snapshot.docs.forEach((doc, index) => {
+                        const itemData = doc.data();
+                        const itemElement = document.createElement('div');
+                        let statusClasses = 'bg-white dark:bg-gray-800 border-transparent'; let statusIndicator = '<span class="text-xs font-medium text-gray-500">Sem Status</span>';
+                        if (itemData.status === 'disponivel') { statusClasses = `bg-green-50 dark:bg-green-900/50 border-green-500`; statusIndicator = `<span class="text-xs font-medium text-green-700 dark:text-green-300">Disponível (${itemData.quantidadeEntregas} Intimações)</span>`; } 
+                        else if (itemData.status === 'indisponivel') { statusClasses = 'bg-red-50 dark:bg-red-900/50 border-red-500'; statusIndicator = '<span class="text-xs font-medium text-red-700 dark:text-red-300">Indisponível</span>'; }
+                        itemElement.className = `p-4 rounded-lg shadow-md border-l-4 transition cursor-pointer ${statusClasses}`;
+                        itemElement.dataset.id = doc.id; itemElement.dataset.nome = `${itemData.nome} ${itemData.sobrenome}`;
+                        
+                        itemElement.innerHTML = `<div class="flex items-center justify-between"><div class="flex-grow"><p class="font-semibold text-lg text-indigo-600 dark:text-indigo-400">${index + 1}. ${itemData.nome} ${itemData.sobrenome}</p><p class="text-gray-600 dark:text-gray-400 mt-1"><span class="font-medium">Rota:</span> ${itemData.rota}</p><div class="mt-2">${statusIndicator}</div></div><button data-id="${doc.id}" class="delete-btn flex-shrink-0 ml-4 p-2 text-gray-400 hover:text-red-500 rounded-full transition"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg></button></div>`;
+                        listContainer.appendChild(itemElement);
+                    });
+                }
+                renderActionButtons(); // Atualiza os botões de ação
+            }, (error) => {
+                 console.error("Erro no listener do Firestore: ", error);
+                 listContainer.innerHTML = `<div class="text-center py-10 px-4 bg-red-100 text-red-700 rounded-lg shadow-md"><h3 class="font-bold">Falha na Leitura do Banco de Dados</h3><p>Verifique as regras de segurança do seu Firestore. Ele pode estar bloqueando o acesso.</p></div>`;
+                 formContainer.style.display = 'none';
+            });
+
+            addRouteForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const nomeValue = nomeInput.value.trim();
+                const sobrenomeValue = sobrenomeInput.value.trim();
+                const rotaValue = rotaInput.value.trim();
+
+                if (!nomeValue || !sobrenomeValue || !rotaValue) {
+                    showToast("Por favor, preencha todos os campos.", true); return;
+                }
+                try {
+                    await addDoc(listCollectionRef, { nome: nomeValue, sobrenome: sobrenomeValue, rota: rotaValue, status: 'sem_status', quantidadeEntregas: 0, createdAt: serverTimestamp() });
+                    addRouteForm.reset();
+                    showToast("Entregador adicionado com sucesso!");
+                } catch (error) {
+                    console.error("Erro ao adicionar entregador: ", error); showToast("Erro ao adicionar entregador.", true);
+                }
+            });
+
+            function openModal(type, data) {
+                if(type === 'status') {
+                    modalTitle.textContent = `Atualizar Status: ${data.nome}`;
+                    modalBody.innerHTML = `<div class="space-y-4">
+                        <button id="modal-quero-rota-btn" class="w-full text-center py-3 px-4 bg-green-500 text-white font-semibold rounded-lg hover:bg-green-600 transition">Quero Rota</button>
+                        <div id="modal-quantidade-section" class="hidden p-4 bg-gray-100 dark:bg-gray-700 rounded-lg">
+                            <label for="modal-quantidade-input" class="block text-sm font-medium mb-2">Quantas Intimações?</label>
+                            <input type="number" id="modal-quantidade-input" min="1" class="w-full px-3 py-2 bg-white dark:bg-gray-600 rounded-md" placeholder="Ex: 5">
+                            <button id="modal-confirmar-rota-btn" class="w-full mt-3 py-2 px-4 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition">Confirmar</button>
+                        </div>
+                        <button id="modal-nao-quero-rota-btn" class="w-full text-center py-3 px-4 bg-red-500 text-white font-semibold rounded-lg hover:bg-red-600 transition">Não Quero Rota</button>
+                    </div>`;
+                    document.getElementById('modal-quero-rota-btn').onclick = () => document.getElementById('modal-quantidade-section').classList.remove('hidden');
+                    document.getElementById('modal-nao-quero-rota-btn').onclick = async () => { await updateDoc(doc(db, "delivery-routes", data.id), { status: 'indisponivel', quantidadeEntregas: 0 }); closeModal(); };
+                    document.getElementById('modal-confirmar-rota-btn').onclick = async () => {
+                        const quantidade = document.getElementById('modal-quantidade-input').value;
+                        if (quantidade > 0) { await updateDoc(doc(db, "delivery-routes", data.id), { status: 'disponivel', quantidadeEntregas: Number(quantidade) }); closeModal(); }
+                    };
+                } else if (type === 'delete') {
+                    modalTitle.textContent = `Confirmar Remoção`;
+                    modalBody.innerHTML = `<p class="text-center">Remover <strong>${data.nome}</strong>?</p>
+                        <div class="flex justify-center gap-4 mt-6">
+                            <button id="modal-confirm-delete-btn" class="px-6 py-2 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700">Sim</button>
+                            <button id="modal-cancel-delete-btn" class="px-6 py-2 bg-gray-300 dark:bg-gray-600 font-semibold rounded-lg hover:bg-gray-400">Não</button>
+                        </div>`;
+                    document.getElementById('modal-confirm-delete-btn').onclick = async () => { await deleteDoc(doc(db, "delivery-routes", data.id)); closeModal(); };
+                    document.getElementById('modal-cancel-delete-btn').onclick = closeModal;
+                } else if (type === 'report') {
+                    modalTitle.textContent = 'Relatório de Liberação de Rotas';
+                    modalBody.innerHTML = `<pre id="report-text" class="whitespace-pre-wrap bg-gray-100 dark:bg-gray-700 p-4 rounded-md text-sm font-mono">${data}</pre>
+                        <button id="copy-report-btn" class="w-full mt-4 py-3 px-4 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition">Copiar Relatório</button>`;
+                    document.getElementById('copy-report-btn').onclick = () => {
+                        const reportText = document.getElementById('report-text').textContent;
+                        navigator.clipboard.writeText(reportText).then(() => { showToast("Relatório copiado!"); }, () => {
+                            const textArea = document.createElement("textarea");
+                            textArea.value = reportText; textArea.style.position="absolute"; textArea.style.left="-9999px"; document.body.appendChild(textArea);
+                            textArea.focus(); textArea.select();
+                            try { document.execCommand('copy'); showToast("Relatório copiado!"); } catch (err) { showToast("Falha ao copiar relatório.", true); }
+                            document.body.removeChild(textArea);
+                        });
+                    };
+                } else if (type === 'reset') {
+                     modalTitle.textContent = `Confirmar Reset Geral`;
+                    modalBody.innerHTML = `<p class="text-center">Você tem certeza que deseja resetar o status e a quantidade de intimações de <strong>TODOS</strong> os entregadores para o padrão?</p>
+                        <p class="text-center text-sm text-gray-500 mt-2">Esta ação não pode ser desfeita.</p>
+                        <div class="flex justify-center gap-4 mt-6">
+                            <button id="modal-confirm-reset-btn" class="px-6 py-2 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700">Sim, Resetar Tudo</button>
+                            <button id="modal-cancel-reset-btn" class="px-6 py-2 bg-gray-300 dark:bg-gray-600 font-semibold rounded-lg hover:bg-gray-400">Cancelar</button>
+                        </div>`;
+                    document.getElementById('modal-confirm-reset-btn').onclick = () => { performResetAll(); closeModal(); };
+                    document.getElementById('modal-cancel-reset-btn').onclick = closeModal;
+                }
+                dynamicModal.classList.remove('hidden');
+            }
+
+            const closeModal = () => dynamicModal.classList.add('hidden');
+            closeModalBtn.addEventListener('click', closeModal);
+            dynamicModal.addEventListener('click', (e) => { if (e.target === dynamicModal) closeModal(); });
+
+            listContainer.addEventListener('click', (e) => {
+                const driverCard = e.target.closest('[data-id]');
+                if (!driverCard) return;
+                const data = { id: driverCard.dataset.id, nome: driverCard.dataset.nome };
+                
+                if(e.target.closest('.delete-btn')) {
+                    openModal('delete', data);
+                } else {
+                    openModal('status', data);
+                }
+            });
+
+            // --- LÓGICA DO RELATÓRIO E RESET ---
+            function handleGenerateReport() {
+                const now = new Date();
+                const dateTimeString = now.toLocaleString('pt-BR');
+                let reportString = `Relatório de Liberação de Rotas - ${dateTimeString}\n==================================================\n\n`;
+                let totalEntregas = 0;
+
+                currentDrivers.forEach((doc, index) => {
+                    const data = doc.data();
+                    const nomeCompleto = `${data.nome} ${data.sobrenome}`;
+                    let status = "Indisponível 🔴";
+                    let quantidade = "N/A";
+
+                    if (data.status === 'disponivel') {
+                        status = "Disponível 🟢";
+                        quantidade = data.quantidadeEntregas;
+                        totalEntregas += Number(data.quantidadeEntregas);
+                    } else if (data.status === 'sem_status') {
+                        status = "Sem Status 🟡";
+                    }
+                    
+                    reportString += `${index + 1}. ${nomeCompleto}\n   - Rota Preferencial: ${data.rota}\n   - Status: ${status}\n   - Intimações Solicitadas: ${quantidade}\n\n`;
+                });
+                reportString += `==================================================\nTOTAL DE INTIMAÇÕES SOLICITADAS: ${totalEntregas}`;
+                openModal('report', reportString);
+            }
+            
+            async function performResetAll() {
+                if (currentDrivers.length === 0) { showToast("Nenhum entregador para resetar.", true); return; }
+                const batch = writeBatch(db);
+                currentDrivers.forEach(driverDoc => {
+                    const docRef = doc(db, "delivery-routes", driverDoc.id);
+                    batch.update(docRef, { status: 'sem_status', quantidadeEntregas: 0 });
+                });
+                try {
+                    await batch.commit();
+                    showToast("Status de todos os entregadores foi resetado!");
+                } catch (error) {
+                    console.error("Erro ao resetar status: ", error);
+                    showToast("Ocorreu um erro ao resetar o status.", true);
+                }
+            }
+
+            function renderActionButtons() {
+                actionButtonsContainer.innerHTML = '';
+                if(currentDrivers.length > 0) {
+                    const reportButton = document.createElement('button');
+                    reportButton.className = 'px-6 py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-opacity-75 transition transform hover:scale-105';
+                    reportButton.textContent = 'Gerar Relatório';
+                    reportButton.onclick = handleGenerateReport;
+                    
+                    const resetButton = document.createElement('button');
+                    resetButton.className = 'px-6 py-3 bg-yellow-500 text-white font-semibold rounded-lg shadow-md hover:bg-yellow-600 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:ring-opacity-75 transition transform hover:scale-105';
+                    resetButton.textContent = 'Resetar Status';
+                    resetButton.onclick = () => openModal('reset');
+
+                    actionButtonsContainer.appendChild(reportButton);
+                    actionButtonsContainer.appendChild(resetButton);
+                }
+            }
+
+        } catch(error) {
+            console.error("Falha na inicialização do Firebase:", error);
+            if (loadingState.innerHTML.includes('Conectando')) {
+                 loadingState.innerHTML = `<div class="text-center py-10 px-4 bg-red-100 text-red-700 rounded-lg shadow-md"><h3 class="font-bold">Falha na Conexão</h3><p>Não foi possível conectar ao Firebase. Verifique o console para mais detalhes.</p></div>`;
+            }
+        }
+    </script>
+</body>
+</html>
+
